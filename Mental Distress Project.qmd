@@ -1,0 +1,1929 @@
+---
+title: "Statistics Seminar Project"
+author: "Jesse Krinetz"
+format: html
+editor: visual
+---
+
+```{r}
+library(openxlsx)
+library(tidyr)
+library(car)
+library(sandwich)
+library(lmtest)
+library(ggplot2)
+library(dplyr)
+library(sf)
+library(spdep)
+library(tigris)
+```
+
+## Pull in Places Dataset
+
+```{r}
+places <- read.csv("~/Desktop/Capstone Project/PLACES.csv",stringsAsFactors = FALSE)
+filter_places <- places[places$MeasureId %in% c("DEPRESSION", "MHLTH", "EMOTIONSPT", "LONELINESS"), ]
+
+```
+
+filtered to MeasureId = DEPRESSION, MHLTH, EMOTIONSPT, LONELINESS
+
+## Pulling in County Health Dataset
+
+```{r}
+county_health <- read.xlsx("~/Desktop/Capstone Project/2025 County Health Rankings Data.xlsx",sheet = 2,startRow = 2)
+
+```
+
+## Pulling in Rural/Urban Dataset
+
+```{r}
+rural_urban <- read.csv("~/Desktop/Capstone Project/Rural Urban.csv",stringsAsFactors = FALSE)
+
+
+```
+
+## Filtering Data to US States + Washington DC
+
+```{r}
+us_states <- c("AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DC", "DE", "FL", "GA", 
+               "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", 
+               "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", 
+               "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", 
+               "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY")
+```
+
+## Looking at CDC Places Data
+
+```{r}
+dim(filter_places)
+table(filter_places$MeasureId)
+head(filter_places)
+```
+
+## Looking at County Health Rankings Data
+
+```{r}
+dim(county_health)
+names(county_health)
+head(county_health)
+
+```
+
+## Looking at Rural Urban Data
+
+```{r}
+filtered_rural_urban <- rural_urban[
+  rural_urban$State %in% us_states,
+]
+
+
+dim(filtered_rural_urban)
+head(filtered_rural_urban)
+unique(filtered_rural_urban$Attribute)
+```
+
+## Reshaping Data
+
+```{r}
+# Reshape from long format to wide format
+rural_urban_wide <- pivot_wider(
+  filtered_rural_urban,
+  names_from = Attribute,
+  values_from = Value
+)
+
+# Standardize FIPS as five-character codes
+rural_urban_wide$FIPS <- sprintf(
+  "%05d",
+  as.integer(rural_urban_wide$FIPS)
+)
+
+# Convert numeric variables to numeric format
+rural_urban_wide$Population_2020 <- as.numeric(
+  rural_urban_wide$Population_2020
+)
+
+rural_urban_wide$RUCC_2023 <- as.numeric(
+  rural_urban_wide$RUCC_2023
+)
+
+
+dim(rural_urban_wide)
+head(rural_urban_wide)
+table(rural_urban_wide$State)
+table(rural_urban_wide$RUCC_2023)
+```
+
+## Filter county-level records
+
+```{r}
+# Keep county-level records only
+county_health_counties <- county_health[
+  !is.na(county_health$County),
+]
+
+
+dim(county_health_counties)
+head(county_health_counties$FIPS)
+
+
+```
+
+## Filter PLACES to age adjusted mental distress
+
+```{r}
+# Keep only age-adjusted MHLTH estimates
+places_mhlth <- filter_places[
+  filter_places$MeasureId == "MHLTH" &
+  filter_places$Data_Value_Type == "Age-adjusted prevalence",
+]
+
+# Convert LocationID to five-character FIPS
+places_mhlth$FIPS <- sprintf(
+  "%05d",
+  places_mhlth$LocationID
+)
+```
+
+## Select and Rename Analysis Variables
+
+```{r}
+chr_selected <- county_health_counties[
+  ,
+  c(
+    "FIPS",
+    "Mental.Health.Provider.Rate",
+    "Primary.Care.Physicians.Rate",
+    "%.Uninsured",
+    "%.Children.in.Poverty",
+    "%.Some.College"
+  )
+]
+
+
+names(chr_selected) <- c(
+  "FIPS",
+  "mental_health_provider_rate",
+  "primary_care_physician_rate",
+  "uninsured",
+  "child_poverty",
+  "some_college"
+)
+
+
+dim(chr_selected)
+head(chr_selected)
+```
+
+```{r}
+usda_selected <- rural_urban_wide[
+  ,
+  c("FIPS", "RUCC_2023", "Population_2020")
+]
+
+
+dim(usda_selected)
+head(usda_selected)
+```
+
+```{r}
+# Creating an urban/rural classification
+usda_selected$urban_rural <- ifelse(
+  usda_selected$RUCC_2023 <= 3,
+  "Urban",
+  "Rural"
+)
+
+usda_selected$urban_rural <- factor(
+  usda_selected$urban_rural,
+  levels = c("Urban", "Rural")
+)
+
+
+table(usda_selected$urban_rural)
+sum(is.na(usda_selected$urban_rural))
+head(usda_selected)
+```
+
+```{r}
+places_selected <- places_mhlth[
+  ,
+  c("FIPS", "Data_Value")
+]
+
+
+names(places_selected) <- c(
+  "FIPS",
+  "mhlth_age_adjusted"
+)
+
+
+dim(places_selected)
+sum(is.na(places_selected$mhlth_age_adjusted))
+head(places_selected)
+```
+
+```{r}
+# County with the missing MHLTH estimate
+places_selected[
+  is.na(places_selected$mhlth_age_adjusted),
+  c("FIPS", "mhlth_age_adjusted")]
+```
+
+Loving County, Texas is missing Age-adjusted MHLTH prevalence
+
+## Remove national record and merge datasets
+
+```{r}
+places_mhlth[
+  places_mhlth$FIPS == "00059",
+  c(
+    "LocationID",
+    "LocationName",
+    "StateAbbr",
+    "StateDesc",
+    "Data_Value",
+    "MeasureId"
+  )
+]
+```
+
+00059 represents the US. Not county level so I'll exclude it
+
+```{r}
+places_selected <- places_selected[
+  places_selected$FIPS != "00059",
+]
+
+
+dim(places_selected)
+
+
+project_data <- merge(
+  places_selected,
+  chr_selected,
+  by = "FIPS",
+  all.x = TRUE
+)
+
+project_data <- merge(
+  project_data,
+  usda_selected,
+  by = "FIPS",
+  all.x = TRUE
+)
+
+
+
+colSums(is.na(project_data))
+```
+
+## Identify Missing Data
+
+```{r}
+# Examine counties missing mental health provider rates
+project_data[
+  is.na(project_data$mental_health_provider_rate),
+  c("FIPS", "urban_rural", "mental_health_provider_rate")
+]
+
+# Examine counties missing primary care physician rates
+project_data[
+  is.na(project_data$primary_care_physician_rate),
+  c("FIPS", "urban_rural", "primary_care_physician_rate")
+]
+
+# Compare the two provider variables
+table(
+  is.na(project_data$mental_health_provider_rate),
+  is.na(project_data$primary_care_physician_rate)
+)
+
+# Examine missing outcome and socioeconomic values
+project_data[
+  is.na(project_data$mhlth_age_adjusted) |
+  is.na(project_data$uninsured) |
+  is.na(project_data$child_poverty) |
+  is.na(project_data$some_college),
+  c(
+    "FIPS",
+    "mhlth_age_adjusted",
+    "uninsured",
+    "child_poverty",
+    "some_college"
+  )
+]
+```
+
+This is telling me that
+
+169 counties are missing mental health provider rates.
+
+156 counties are missing primary physician rates
+
+47 counties missing both
+
+9.4% of 2,957 counties are missing at least one provider rate
+
+15005 and 48301 are only counties with missing outcome/socioeconomic variables
+
+## Urban vs Rural missing data / Missing socioeconomic values
+
+```{r}
+# Mental health provider issing values by urban/rural classification
+table(
+  project_data$urban_rural,
+  is.na(project_data$mental_health_provider_rate)
+)
+
+# Primary care physician missing values by urban/rural classification
+table(
+  project_data$urban_rural,
+  is.na(project_data$primary_care_physician_rate)
+)
+```
+
+-   Mental health provider rate: approximately 8.0% missing in rural counties versus 2.0% in urban counties.
+
+-   Primary care physician rate: approximately 6.8% missing in rural counties versus 2.7% in urban counties.
+
+```{r}
+missing_records <- project_data[
+  is.na(project_data$mhlth_age_adjusted) |
+  is.na(project_data$uninsured) |
+  is.na(project_data$child_poverty) |
+  is.na(project_data$some_college),
+  c(
+    "FIPS",
+    "mhlth_age_adjusted",
+    "uninsured",
+    "child_poverty",
+    "some_college"
+  )
+]
+
+data.frame(
+  FIPS = missing_records$FIPS,
+  missing_MHLTH = is.na(missing_records$mhlth_age_adjusted),
+  missing_uninsured = is.na(missing_records$uninsured),
+  missing_child_poverty = is.na(missing_records$child_poverty),
+  missing_some_college = is.na(missing_records$some_college)
+)
+```
+
+-   FIPS 15005 has missing socioeconomic data.
+
+-   FIPS 48301 has missing mental distress and education data.
+
+```{r}
+project_data[
+  project_data$FIPS %in% c("15005", "48301"),
+  c(
+    "FIPS",
+    "RUCC_2023",
+    "Population_2020",
+    "urban_rural",
+    "mhlth_age_adjusted",
+    "uninsured",
+    "child_poverty",
+    "some_college"
+  )
+]
+```
+
+-   FIPS 15005: This county has a mental distress value and education value, but is missing uninsured and child poverty data.
+
+-   FIPS 48301: This county has uninsured and child poverty values, but is missing mental distress and education data.
+
+```{r}
+sum(complete.cases(
+  project_data[, c(
+    "mhlth_age_adjusted",
+    "mental_health_provider_rate",
+    "primary_care_physician_rate",
+    "uninsured",
+    "child_poverty",
+    "some_college"
+  )]
+))
+```
+
+Total Observations: 2,957
+
+Complete Observations: 2,786
+
+Observations excluded from analysis: 171
+
+## Begin Analysis
+
+```{r}
+summary(
+  project_data[, c(
+    "mhlth_age_adjusted",
+    "mental_health_provider_rate",
+    "primary_care_physician_rate",
+    "uninsured",
+    "child_poverty",
+    "some_college"
+  )]
+)
+```
+
+```{r}
+variables <- c(
+  "mhlth_age_adjusted",
+  "mental_health_provider_rate",
+  "primary_care_physician_rate",
+  "uninsured",
+  "child_poverty",
+  "some_college"
+)
+
+data.frame(
+  Variable = variables,
+  N = sapply(project_data[variables], function(x) sum(!is.na(x))),
+  Mean = sapply(project_data[variables], mean, na.rm = TRUE),
+  SD = sapply(project_data[variables], sd, na.rm = TRUE)
+)
+```
+
+## Univariate Distribution Plots
+
+```{r}
+variables <- c(
+  "mhlth_age_adjusted",
+  "mental_health_provider_rate",
+  "primary_care_physician_rate",
+  "uninsured",
+  "child_poverty",
+  "some_college")
+
+distribution_data <- project_data %>%
+  select(all_of(variables)) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Value") %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      "mhlth_age_adjusted" = "Mental Distress (%)",
+      "mental_health_provider_rate" = "Mental Health Providers",
+      "primary_care_physician_rate" = "Primary Care Physicians",
+      "uninsured" = "Uninsured (%)",
+      "child_poverty" = "Child Poverty (%)",
+      "some_college" = "Some College (%)"))
+
+distribution_stats <- distribution_data %>%
+  group_by(Variable) %>%
+  summarise(
+    Mean = mean(Value, na.rm = TRUE),
+    Median = median(Value, na.rm = TRUE),
+    .groups = "drop")
+
+ggplot(distribution_data, aes(x = Value)) +
+  geom_histogram(
+    bins = 30,
+    fill = "steelblue",
+    color = "white",
+    na.rm = TRUE) +
+  geom_vline(
+    data = distribution_stats,
+    aes(xintercept = Mean),
+    color = "red",
+    linetype = "dashed",
+    linewidth = 0.8) +
+  geom_vline(
+    data = distribution_stats,
+    aes(xintercept = Median),
+    color = "darkgreen",
+    linetype = "solid",
+    linewidth = 0.8) +
+  facet_wrap(
+    ~Variable,
+    scales = "free",
+    ncol = 3) +
+  labs(
+    title = "Distributions of Study Variables",
+    subtitle = "Red dashed = mean; green solid = median",
+    x = "Value",
+    y = "Number of Counties") +
+  theme_minimal(base_size = 11)
+
+```
+
+## Bivariate Analysis
+
+```{r}
+provider_analysis <- project_data[
+  complete.cases(
+    project_data[, c(
+      "mhlth_age_adjusted",
+      "mental_health_provider_rate"
+    )]
+  ),
+]
+
+# Calculate Pearson correlation
+cor(
+  provider_analysis$mhlth_age_adjusted,
+  provider_analysis$mental_health_provider_rate,
+  method = "pearson"
+)
+
+# bivariate linear regression model
+provider_model <- lm(
+  mhlth_age_adjusted ~ mental_health_provider_rate,
+  data = provider_analysis
+)
+
+summary(provider_model)
+
+plot(
+  provider_analysis$mental_health_provider_rate,
+  provider_analysis$mhlth_age_adjusted,
+  main = "Mental Health Provider Availability and Mental Distress",
+  xlab = "Mental Health Provider Rate",
+  ylab = "Frequent Mental Distress (%)",
+  pch = 19,
+  cex = 0.6,
+  col = adjustcolor("darkblue", alpha.f = 0.25))
+
+abline(provider_model, col = "red", lwd = 2)
+```
+
+-   The relationship between mental health provider availability and frequent mental distress is negative.
+
+-   Counties with higher mental health provider rates tend to have slightly lower mental distress rates.
+
+-   The relationship is relatively weak.
+
+-   For every one-unit increase in the mental health provider rate, the model predicts a decrease of approximately 0.00146 percentage points in frequent mental distress.
+
+-   Greater provider availability is associated with slightly lower mental distress.
+
+-   P-value is less than 0.001.
+
+-   This indicates strong statistical evidence of a relationship between provider availability and mental distress in this bivariate model.
+
+-   R-squared is 0.02647.
+
+-   This means mental health provider availability explains approximately 2.65% of the variation in frequent mental distress across the counties included in this model.
+
+Graph:
+
+-   Most counties are concentrated below a provider rate of 500.
+
+-   A small number of counties have extremely high provider rates.
+
+-   The red regression line slopes downward.
+
+-   There is substantial vertical variation in mental distress at similar provider rates.
+
+-   Mental Health provider availability has a statistically significant but weak negative association with frequent mental distress across US counties. Provider availability alone explains about 2.65% of the variation in mental distress.
+
+## Next is Primary Care Physician Availability
+
+```{r}
+primary_care_analysis <- project_data[
+  complete.cases(
+    project_data[, c(
+      "mhlth_age_adjusted",
+      "primary_care_physician_rate"
+    )]
+  ),
+]
+
+# Calculate Pearson correlation
+cor(
+  primary_care_analysis$mhlth_age_adjusted,
+  primary_care_analysis$primary_care_physician_rate,
+  method = "pearson"
+)
+
+# bivariate linear regression
+primary_care_model <- lm(
+  mhlth_age_adjusted ~ primary_care_physician_rate,
+  data = primary_care_analysis
+)
+
+summary(primary_care_model)
+
+plot(
+  primary_care_analysis$primary_care_physician_rate,
+  primary_care_analysis$mhlth_age_adjusted,
+  main = "Primary Care Physician Availability and Mental Distress",
+  xlab = "Primary Care Physician Rate",
+  ylab = "Frequent Mental Distress (%)",
+  pch = 19,
+  cex = 0.6,
+  col = adjustcolor("blue", alpha.f = 0.25))
+
+abline(primary_care_model, col = "red", lwd = 2)
+```
+
+Primary care physician availability has a moderate negative association with frequent mental distress. Counties with higher primary care physician availability tend to have lower rates of frequent mental distress.
+
+-   For every one-unit increase in the primary care physician rate, predicted frequent mental distress decreases by approximately 0.0173 percentage points.
+
+-   Primary care physician availability explains approximately 9.88% of the variation in frequent mental distress.
+
+## Now testing socioeconomic factors
+
+## Child Poverty
+
+```{r}
+# Calculate Pearson correlation
+cor(
+  project_data$mhlth_age_adjusted,
+  project_data$child_poverty,
+  use = "complete.obs",
+  method = "pearson"
+)
+
+# bivariate linear regression
+poverty_model <- lm(
+  mhlth_age_adjusted ~ child_poverty,
+  data = project_data
+)
+
+
+plot(
+  project_data$child_poverty,
+  project_data$mhlth_age_adjusted,
+  main = "Child Poverty and Frequent Mental Distress",
+  xlab = "Child Poverty (%)",
+  ylab = "Frequent Mental Distress (%)",
+  pch = 19,
+  cex = 0.6,
+  col = adjustcolor("darkgray", alpha.f = 0.25))
+
+
+abline(poverty_model, col = "red", lwd = 2)
+
+summary(poverty_model)
+```
+
+-   +0.6186 shows a strong positive relationship between child poverty and frequent mental distress
+
+-   Counties with higher child poverty rates tend to have higher rates of frequent mental distress.
+
+-   For every one-percentage-point increase in child poverty, the model predicts an increase of approximately 0.154 percentage points in frequent mental distress.
+
+-   Child poverty explains approximately 38.27% of the variation in frequent mental distress across the counties in this bivariate model.
+
+## Uninsured Rates
+
+```{r}
+# Pearson correlation
+cor(
+  project_data$mhlth_age_adjusted,
+  project_data$uninsured,
+  use = "complete.obs",
+  method = "pearson"
+)
+
+# bivariate linear regression
+uninsured_model <- lm(
+  mhlth_age_adjusted ~ uninsured,
+  data = project_data
+)
+
+plot(
+  project_data$uninsured,
+  project_data$mhlth_age_adjusted,
+  main = "Uninsured Rates and Frequent Mental Distress",
+  xlab = "Uninsured Rates (%)",
+  ylab = "Frequent Mental Distress (%)",
+  pch = 19,
+  cex = 0.6,
+  col = adjustcolor("darkgreen", alpha.f = 0.25))
+
+
+abline(uninsured_model, col = "red", lwd = 2)
+
+summary(uninsured_model)
+```
+
+-   There is a positive but weak relationship between uninsured rates and frequent mental distress.
+
+-   Counties with higher uninsured percentages tend to have higher mental distress rates.
+
+-   For every one-percentage-point increase in the uninsured population, the model predicts an increase of approximately 0.086 percentage points in frequent mental distress.
+
+-   Uninsured rates explain approximately 4.07% of the variation in frequent mental distress.
+
+## Education
+
+```{r}
+#  Pearson 
+cor(
+  project_data$mhlth_age_adjusted,
+  project_data$some_college,
+  use = "complete.obs",
+  method = "pearson"
+)
+
+# bivariate linear regression
+education_model <- lm(
+  mhlth_age_adjusted ~ some_college,
+  data = project_data
+)
+
+plot(
+  project_data$some_college,
+  project_data$mhlth_age_adjusted,
+  main = "Uninsured Rates and Frequent Mental Distress",
+  xlab = "Some College Rates (%)",
+  ylab = "Frequent Mental Distress (%)",
+  pch = 19,
+  cex = 0.6,
+  col = adjustcolor("purple", alpha.f = 0.25))
+
+
+abline(education_model, col = "red", lwd = 2)
+
+summary(education_model)
+```
+
+-   -0.658 shows a strong negative relationship
+
+-   Counties with higher percentages of residents with some college education tend to have lower mental distress rates.
+
+-   For every one-percentage-point increase in the population with some college education, the model predicts a decrease of approximately 0.112 percentage points in frequent mental distress.
+
+-   Education explains approximately 43.33% of the variation in frequent mental distress in this bivariate model.
+
+-   Education has the strongest negative association. Counties with higher educational attainment tend to report lower frequent mental distress.
+
+-   Child poverty has the strongest positive association. Counties with higher child poverty tend to report higher frequent mental distress.
+
+-   Healthcare provider availability has weaker individual associations. Both provider measures are negatively associated with mental distress, but explain substantially less variation individually.
+
+-   Socioeconomic characteristics appear more strongly associated with county-level mental distress than healthcare provider availability in our first couple of analyses.
+
+```{r}
+scatter_variables <- c(
+  "child_poverty",
+  "some_college",
+  "mental_health_provider_rate",
+  "primary_care_physician_rate")
+
+scatter_data <- project_data %>%
+  select(
+    mhlth_age_adjusted,
+    all_of(scatter_variables)) %>%
+  pivot_longer(
+    cols = all_of(scatter_variables),
+    names_to = "Variable",
+    values_to = "Value") %>%
+  filter(
+    !is.na(mhlth_age_adjusted),
+    !is.na(Value)) %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      "child_poverty" = "Child Poverty",
+      "some_college" = "Some College",
+      "mental_health_provider_rate" = "Mental Health Providers",
+      "primary_care_physician_rate" = "Primary Care Physicians"))
+
+ggplot(scatter_data, aes(x = Value, y = mhlth_age_adjusted)) +
+  geom_point(
+    color = "darkblue",
+    alpha = 0.20,
+    size = 0.7) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = FALSE,
+    color = "red",
+    linewidth = 0.9) +
+  facet_wrap(
+    ~Variable,
+    scales = "free_x",
+    ncol = 2) +
+  labs(
+    title = "Bivariate Relationships with Mental Distress",
+    x = "Predictor Value",
+    y = "Frequent Mental Distress (%)") +
+  theme_minimal(base_size = 11) +
+  theme(
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold"))
+
+```
+
+## Regression Diagnostics and Model Assumptions
+
+```{r}
+# Diagnostic plots for the child poverty model
+par(mfrow = c(2, 2))
+
+plot(poverty_model)
+
+# mental health provider model
+plot(provider_model)
+
+# Primary care physician model
+plot(primary_care_model)
+
+# Uninsured model
+plot(uninsured_model)
+
+# Some college model
+plot(education_model)
+
+par(mfrow = c(1, 1))
+```
+
+| Model | Linearity | Normality | Constant variance | Potential influential observations |
+|---------------|---------------|---------------|---------------|---------------|
+| Child poverty | slight curve | Minor tail deviations | Mild heteroscedasticity | 1311 |
+| Mental health providers | tiny curve at the end | Good | Good | 71, 95, 1991 |
+| Primary care physicians | Good | Good | Good | 1873 |
+| Uninsured | Generally good but there is a little deviation at the end | Good | Good | 2469 |
+| Some college | Good | Lower tail deviations | Mild heteroscedasticity | 2480 |
+
+-   Independence is an additional consideration because this analysis uses county-level observations. Counties located near one another can share geographic, economic, and healthcare characteristics. The diagnostic plots do not test independence so this is a limitation to consider in the future.
+
+-   Next up in the project, I will extend the 5 bivariate regression models into a multiple regression model. Then I can examine whether healthcare access and socioeconomic factors remain associated with frequent mental distress when accounting for other predictors. I will also further explore the relationships between urban and rural counties.
+
+```{r}
+coef(poverty_model)
+```
+
+## PIP3
+
+## Initial Multiple Linear Regression Model
+
+```{r}
+full_model <- lm(
+  mhlth_age_adjusted ~
+    mental_health_provider_rate +
+    primary_care_physician_rate +
+    uninsured +
+    child_poverty +
+    some_college,
+  data = project_data)
+
+
+summary(full_model)
+nobs(full_model)
+confint(full_model)
+```
+
+**Mental health provider rate**
+
+-   The coefficient is extremely close to zero.
+
+-   The p-value is 0.840, meaning there is no statistically significant association after accounting for the other predictors.
+
+**Primary care physician rate**
+
+-   The coefficient is -0.002967.
+
+-   The association remains statistically significant.
+
+**Uninsured**
+
+-   The coefficient is -0.08134.
+
+-   Once the other predictors are included, the relationship becomes negative.
+
+**Child poverty**
+
+-   The coefficient is +0.08896.
+
+-   A one-percentage-point increase in child poverty is associated with an estimated 0.089-percentage-point increase in frequent mental distress, holding the other predictors constant.
+
+**Some college**
+
+-   The coefficient is -0.09165.
+
+-   A one-percentage-point increase in the percentage of adults with some college education is associated with an estimated 0.092-percentage-point decrease in frequent mental distress, holding the other predictors constant.
+
+## **3. Comparing the bivariate and multiple regression results**
+
+| Predictor | Bivariate direction | Multiple regression direction | Change? |
+|------------------|------------------|------------------|------------------|
+| Mental health providers | Negative | Negative | No longer significant |
+| Primary care physicians | Negative | Negative | Remains significant |
+| Uninsured | Positive | Negative | Direction reversed |
+| Child poverty | Positive | Positive | Remains significant |
+| Some college | Negative | Negative | Remains significant |
+
+```{r}
+# Check multicollinearity 
+
+vif(full_model)
+```
+
+I tested for multicollinearity using Variance Inflation Factors (VIF). All five predictors hade VIF values between 1.30 and 2.09 indicating low multicollinearity. Therefore, I did not find evidence that strong correlations among the independent variables were substantially affecting the model estimates.
+
+```{r}
+par(mfrow = c(2, 2))
+plot(full_model)
+par(mfrow = c(1, 1))
+```
+
+-   **Linearity:** The relationship between the predictors and outcome appears reasonably well represented by a linear model.
+
+-   **Normality:** The residuals are approximately normal in the middle, with some deviations in the tails.
+
+-   **Constant variance:** There is some evidence that residual variance increases at higher fitted values.
+
+## Inspect observation 2473
+
+```{r}
+model_frame <- model.frame(full_model)
+original_row <- rownames(model_frame)[2473]
+model_frame[2473, ]
+project_data[rownames(project_data) == original_row, ]
+```
+
+## Robust Standard Errors
+
+```{r}
+coeftest(full_model, vcov. = vcovHC(full_model, type = "HC3"))
+```
+
+| Predictor | Original p-value | HC3 robust p-value | Conclusion |
+|----|----|----|----|
+| Mental health provider rate | 0.840 | 0.854 | Not significant |
+| Primary care physician rate | 0.000535 | 0.000770 | Significant |
+| Uninsured | less than 0.001 | less than 0.001 | Significant |
+| Child poverty | less than 0.001 | less than 0.001 | Significant |
+| Some college | less than 0.001 | less than 0.001 | Significant |
+
+Diagnostic plots indicated mild heteroscedasticity, with residual variance increasing slightly at higher fitted values. To address this, I calculated HC3 heteroscedasticity-robust standard errors. The statistical significance and overall conclusions remained consistent with the original model, suggesting that the findings were robust to this violation.
+
+## Final Regression Results Table
+
+```{r}
+robust_results <- coeftest(
+  full_model,
+  vcov. = vcovHC(full_model, type = "HC3"))
+
+# Calculate robust 95% confidence intervals
+robust_se <- robust_results[, "Std. Error"]
+critical_value <- qt(0.975, df = df.residual(full_model))
+
+lower_ci <- robust_results[, "Estimate"] - critical_value * robust_se
+
+upper_ci <- robust_results[, "Estimate"] + critical_value * robust_se
+
+final_model_table <- data.frame(
+  Predictor = rownames(robust_results),
+  Estimate = robust_results[, "Estimate"],
+  Robust_SE = robust_se,
+  P_value = robust_results[, "Pr(>|t|)"],
+  CI_Lower = lower_ci,
+  CI_Upper = upper_ci,
+  row.names = NULL)
+
+final_model_table[, -1] <- round(final_model_table[, -1],4)
+
+final_model_table
+
+```
+
+## Overall Model Statistics
+
+```{r}
+model_fit <- data.frame(
+  Observations = nobs(full_model),
+  R_squared = summary(full_model)$r.squared,
+  Adjusted_R_squared = summary(full_model)$adj.r.squared,
+  Residual_Standard_Error = summary(full_model)$sigma,
+  F_statistic = unname(summary(full_model)$fstatistic[1]))
+
+model_fit
+
+```
+
+My model explains approximately 56.3% of the variation in county-level frequent mental distress.
+
+```{r}
+final_model_table$P_value_display <- ifelse(
+  final_model_table$P_value < 0.001,
+  "<0.001",
+  sprintf("%.3f", final_model_table$P_value))
+
+final_model_table[, c(
+  "Predictor",
+  "Estimate",
+  "Robust_SE",
+  "P_value_display",
+  "CI_Lower",
+  "CI_Upper")]
+
+```
+
+## Create Coefficient Plot
+
+```{r}
+plot_data <- final_model_table[
+  final_model_table$Predictor != "(Intercept)",]
+
+plot_data$Predictor <- factor(
+  plot_data$Predictor,
+  levels = c(
+    "mental_health_provider_rate",
+    "primary_care_physician_rate",
+    "uninsured",
+    "child_poverty",
+    "some_college"),
+  labels = c(
+    "Mental health provider rate",
+    "Primary care physician rate",
+    "Uninsured",
+    "Child poverty",
+    "Some college"))
+
+ggplot(plot_data, aes(x = Estimate, y = Predictor)) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray50") +
+  geom_errorbar(
+    aes(xmin = CI_Lower, xmax = CI_Upper),
+    width = 0.2,
+    orientation = "y") +
+  geom_point(size = 3) +
+  labs(
+    title = "Adjusted Associations with Frequent Mental Distress",
+    subtitle = "Multiple linear regression with HC3 robust 95% confidence intervals",
+    x = "Estimated regression coefficient",
+    y = NULL) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.y = element_text(size = 10))
+
+```
+
+Your five predictors show four statistically significant adjusted associations and one nonsignificant association.
+
+| Predictor | Adjusted coefficient | Interpretation |
+|------------------------|------------------------|------------------------|
+| Some college | -0.0917 | Higher education is associated with lower mental distress. |
+| Child poverty | +0.0890 | Higher child poverty is associated with higher mental distress. |
+| Uninsured | -0.0813 | Higher uninsured rates are associated with lower mental distress after adjustment. |
+| Primary care physician rate | -0.0030 | Higher physician rates are associated with slightly lower mental distress. |
+| Mental health provider rate | -0.000026 | No statistically significant adjusted association. |
+
+## Healthcare Access Coefficient Plot
+
+```{r}
+access_data <- plot_data[
+  plot_data$Predictor %in% c(
+    "Mental health provider rate",
+    "Primary care physician rate"
+  ),
+]
+
+ggplot(access_data, aes(x = Estimate, y = Predictor)) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+  geom_errorbar(
+    aes(xmin = CI_Lower, xmax = CI_Upper),
+    width = 0.2,
+    orientation = "y"
+  ) +
+  geom_point(size = 3) +
+  labs(
+    title = "Healthcare Access and Frequent Mental Distress",
+    subtitle = "Adjusted coefficients with HC3 robust 95% confidence intervals",
+    x = "Estimated regression coefficient",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.y = element_text(size = 10)
+  )
+
+```
+
+## Comparison
+
+```{r}
+comparison_data <- model.frame(full_model)
+
+bivariate_models <- list(
+  mental_health_provider_rate = lm(
+    mhlth_age_adjusted ~ mental_health_provider_rate,
+    data = comparison_data
+  ),
+  primary_care_physician_rate = lm(
+    mhlth_age_adjusted ~ primary_care_physician_rate,
+    data = comparison_data),
+  uninsured = lm(
+    mhlth_age_adjusted ~ uninsured,
+    data = comparison_data),
+  child_poverty = lm(
+    mhlth_age_adjusted ~ child_poverty,
+    data = comparison_data),
+  some_college = lm(
+    mhlth_age_adjusted ~ some_college,
+    data = comparison_data))
+
+bivariate_results <- do.call(
+  rbind,
+  lapply(names(bivariate_models), function(variable) {
+    model <- bivariate_models[[variable]]
+    results <- summary(model)$coefficients
+
+    data.frame(
+      Predictor = variable,
+      Bivariate_Estimate = results[2, "Estimate"],
+      Bivariate_R_squared = summary(model)$r.squared,
+      Bivariate_P_value = results[2, "Pr(>|t|)"])}))
+
+multiple_results <- data.frame(
+  Predictor = rownames(robust_results)[-1],
+  Multiple_Estimate = robust_results[-1, "Estimate"],
+  HC3_Robust_SE = robust_results[-1, "Std. Error"],
+  Multiple_P_value = robust_results[-1, "Pr(>|t|)"],
+  row.names = NULL)
+
+comparison_table <- merge(
+  bivariate_results,
+  multiple_results,
+  by = "Predictor")
+
+comparison_table <- comparison_table[
+  match(
+    c(
+      "mental_health_provider_rate",
+      "primary_care_physician_rate",
+      "uninsured",
+      "child_poverty",
+      "some_college"),
+    comparison_table$Predictor),]
+
+comparison_table[, -1] <- round(
+  comparison_table[, -1],5)
+
+comparison_table
+
+```
+
+| Predictor | Bivariate coefficient | Bivariate R² | Adjusted coefficient | Adjusted p-value |
+|---------------|---------------|---------------|---------------|---------------|
+| Mental health provider rate | -0.00144 | 2.65% | -0.00003 | 0.854 |
+| Primary care physician rate | -0.01857 | 11.13% | -0.00297 | 0.001 |
+| Uninsured | +0.08808 | 4.16% | -0.08134 | less than 0.001 |
+| Child poverty | +0.15904 | 39.21% | +0.08896 | less than 0.001 |
+| Some college | -0.11950 | 47.42% | -0.09165 | less than 0.001 |
+
+### **Mental health provider rate**
+
+-   Bivariate: -0.00144
+
+-   Multiple regression: -0.00003
+
+-   Adjusted p-value: 0.854
+
+The bivariate relationship does not remain statistically significant after accounting for the other predictors.
+
+### **Primary care physician rate**
+
+-   Bivariate: -0.01857
+
+-   Multiple regression: -0.00297
+
+-   Adjusted p-value: 0.001
+
+Primary care physician availability retains an independent negative association with frequent mental distress, although the adjusted coefficient is considerably smaller.
+
+### **Uninsured**
+
+-   Bivariate: +0.08808
+
+-   Multiple regression: -0.08134
+
+-   Adjusted p-value: less than 0.001
+
+Counties with higher uninsured rates had higher mental distress in the bivariate analysis. However, after accounting for poverty, education, and healthcare provider rates, the adjusted association becomes negative.
+
+The relationship between uninsured rates and mental distress changes substantially after accounting for other county characteristics.
+
+### **Child poverty**
+
+-   Bivariate: +0.15904
+
+-   Multiple regression: +0.08896
+
+-   Adjusted p-value: less than 0.001
+
+Child poverty continues to be positively associated with frequent mental distress, even after accounting for the other predictors.
+
+### **Some college**
+
+-   Bivariate: -0.11950
+
+-   Multiple regression: -0.09165
+
+-   Adjusted p-value: less than 0.001
+
+Education remains strongly negatively associated with frequent mental distress after adjustment.
+
+## Create Comparison Table
+
+```{r}
+comparison_table$Bivariate_Significance <- ifelse(
+  comparison_table$Bivariate_P_value < 0.001,
+  "***",
+  ifelse(
+    comparison_table$Bivariate_P_value < 0.01,
+    "**",
+    ifelse(comparison_table$Bivariate_P_value < 0.05, "*", "NS")))
+
+comparison_table$Multiple_Significance <- ifelse(
+  comparison_table$Multiple_P_value < 0.001,
+  "***",
+  ifelse(
+    comparison_table$Multiple_P_value < 0.01,
+    "**",
+    ifelse(comparison_table$Multiple_P_value < 0.05, "*", "NS")))
+
+
+presentation_table <- comparison_table[, c(
+  "Predictor",
+  "Bivariate_Estimate",
+  "Bivariate_Significance",
+  "Multiple_Estimate",
+  "Multiple_Significance")]
+
+presentation_table
+
+```
+
+-   \*\*\* p less than 0.001
+
+-   \*\* p less than 0.01
+
+-   \* p less than 0.05
+
+-   NS not statistically significant
+
+## Add Urban vs Rural to Final Model
+
+```{r}
+urban_model <- lm(
+  mhlth_age_adjusted ~
+    mental_health_provider_rate +
+    primary_care_physician_rate +
+    uninsured +
+    child_poverty +
+    some_college +
+    urban_rural,
+  data = project_data)
+
+
+summary(urban_model)
+
+
+nobs(urban_model)
+
+
+urban_robust <- coeftest(
+  urban_model,
+  vcov. = vcovHC(urban_model, type = "HC3"))
+
+urban_robust
+
+
+car::vif(urban_model)
+```
+
+```{r}
+anova(full_model, urban_model)
+
+
+data.frame(
+  Model = c("Five-predictor model", "Model with urban/rural"),
+  N = c(nobs(full_model), nobs(urban_model)),
+  R_squared = c(
+    summary(full_model)$r.squared,
+    summary(urban_model)$r.squared),
+  Adjusted_R_squared = c(
+    summary(full_model)$adj.r.squared,
+    summary(urban_model)$adj.r.squared))
+```
+
+The R² barely changes. The adjusted R² actually decreases slightly.
+
+There is no indication of concerning multicollinearity.
+
+I also tested whether adding an urban/rural indicator improved the final model. Rural status was not statistically significant after controlling for the 5 predictors, with a p-value of 0.936. The model's R-squared remained essentially unchanged, and the adjusted R-squared decreased slightly. The coefficients for the other predictors also remained nearly identical. Based on these results, I retained the initial 5 predictor model.
+
+## Final Model Summary Table
+
+```{r}
+robust_results <- coeftest(
+  full_model,
+  vcov. = vcovHC(full_model, type = "HC3"))
+
+
+robust_se <- robust_results[, "Std. Error"]
+critical_value <- qt(0.975, df = df.residual(full_model))
+
+lower_ci <- robust_results[, "Estimate"] - critical_value * robust_se
+
+upper_ci <- robust_results[, "Estimate"] + critical_value * robust_se
+
+
+adjusted_table <- data.frame(
+  Predictor = rownames(robust_results),
+  Adjusted_Estimate = robust_results[, "Estimate"],
+  Robust_SE = robust_se,
+  CI_Lower = lower_ci,
+  CI_Upper = upper_ci,
+  Adjusted_P = robust_results[, "Pr(>|t|)"],
+  row.names = NULL)
+
+
+adjusted_table <- adjusted_table[adjusted_table$Predictor != "(Intercept)", ]
+
+final_comparison <- merge(
+  comparison_table,
+  adjusted_table,
+  by = "Predictor")
+
+final_comparison <- final_comparison[, c(
+  "Predictor",
+  "Bivariate_Estimate",
+  "Bivariate_R_squared",
+  "Multiple_Estimate",
+  "Adjusted_Estimate",
+  "Robust_SE",
+  "CI_Lower",
+  "CI_Upper",
+  "Adjusted_P")]
+
+
+final_comparison[, -1] <- round(final_comparison[, -1],4)
+
+final_comparison
+```
+
+```{r}
+model_fit <- data.frame(
+  N = nobs(full_model),
+  R_squared = summary(full_model)$r.squared,
+  Adjusted_R_squared = summary(full_model)$adj.r.squared,
+  Residual_SE = sigma(full_model))
+
+round(model_fit, 3)
+```
+
+```{r}
+comparison_data <- model.frame(full_model)
+
+predictors <- c(
+  "mental_health_provider_rate",
+  "primary_care_physician_rate",
+  "uninsured",
+  "child_poverty",
+  "some_college")
+
+bivariate_models <- lapply(predictors, function(x) {
+  lm(
+    reformulate(x, response = "mhlth_age_adjusted"),
+    data = comparison_data)})
+
+bivariate_results <- data.frame(
+  Predictor = predictors,
+  Bivariate_Estimate = sapply(
+    bivariate_models,
+    function(x) coef(x)[2]),
+  Bivariate_R2 = sapply(
+    bivariate_models,
+    function(x) summary(x)$r.squared))
+
+robust_results <- coeftest(
+  full_model,
+  vcov. = vcovHC(full_model, type = "HC3"))
+
+robust_se <- robust_results[, "Std. Error"]
+critical_value <- qt(0.975, df = df.residual(full_model))
+
+adjusted_results <- data.frame(
+  Predictor = rownames(robust_results),
+  Adjusted_Estimate = robust_results[, "Estimate"],
+  CI_Lower = robust_results[, "Estimate"] -
+    critical_value * robust_se,
+  CI_Upper = robust_results[, "Estimate"] +
+    critical_value * robust_se,
+  Adjusted_P = robust_results[, "Pr(>|t|)"])
+
+adjusted_results <- adjusted_results[
+  adjusted_results$Predictor != "(Intercept)",]
+
+final_comparison <- merge(
+  bivariate_results,
+  adjusted_results,
+  by = "Predictor")
+
+presentation_ready_table <- data.frame(
+  Predictor = final_comparison$Predictor,
+  Bivariate_Estimate = sprintf(
+    "%+.6f", final_comparison$Bivariate_Estimate),
+  Bivariate_R2 = sprintf(
+    "%.1f%%", final_comparison$Bivariate_R2 * 100),
+  Adjusted_Estimate = sprintf(
+    "%+.6f", final_comparison$Adjusted_Estimate),
+  CI_Lower = sprintf(
+    "%+.6f", final_comparison$CI_Lower),
+  CI_Upper = sprintf(
+    "%+.6f", final_comparison$CI_Upper),
+  Adjusted_P = ifelse(
+    final_comparison$Adjusted_P < 0.001,
+    "< .001",
+    sprintf("%.3f", final_comparison$Adjusted_P)))
+
+presentation_ready_table
+```
+
+## Final coefficient plot
+
+```{r}
+plot_data <- data.frame(
+  Predictor = final_comparison$Predictor,
+  Estimate = final_comparison$Adjusted_Estimate,
+  Lower = final_comparison$CI_Lower,
+  Upper = final_comparison$CI_Upper)
+
+plot_data$Predictor <- factor(
+  plot_data$Predictor,
+  levels = c(
+    "mental_health_provider_rate",
+    "primary_care_physician_rate",
+    "uninsured",
+    "child_poverty",
+    "some_college"),
+  labels = c(
+    "Mental Health Providers",
+    "Primary Care Physicians",
+    "Uninsured Population (%)",
+    "Child Poverty (%)",
+    "Some College (%)"))
+
+ggplot(plot_data, aes(x = Estimate, y = Predictor)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_errorbar(
+    aes(xmin = Lower, xmax = Upper),
+    width = 0.2,
+    orientation = "y"
+  ) +
+  geom_point(
+    aes(color = Estimate > 0),
+    size = 3
+  ) +
+  scale_color_manual(
+    values = c("TRUE" = "firebrick", "FALSE" = "steelblue"),
+    labels = c("TRUE" = "Positive association", "FALSE" = "Negative association"),
+    name = NULL
+  ) +
+  labs(
+    title = "Adjusted Associations with Frequent Mental Distress",
+    x = "Adjusted coefficient estimate",
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+```{r}
+ggplot(access_data, aes(x = Estimate, y = Predictor)) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+  geom_errorbar(
+    aes(xmin = CI_Lower, xmax = CI_Upper),
+    width = 0.2,
+    orientation = "y"
+  ) +
+  geom_point(size = 3, color = "steelblue") +
+  labs(
+    title = "Healthcare Access and Frequent Mental Distress",
+    x = "Estimated regression coefficient",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.y = element_text(size = 10)
+  )
+
+```
+
+Basically just moved the previous plot down here and changed the colors.
+
+## Investigate Sign Reversal of Uninsured
+
+```{r}
+uninsured_data <- model.frame(full_model)
+
+uninsured_correlations <- cor(
+  uninsured_data[, c(
+    "uninsured",
+    "mental_health_provider_rate",
+    "primary_care_physician_rate",
+    "child_poverty",
+    "some_college")])
+
+round(uninsured_correlations, 3)
+
+
+```
+
+-   Counties with higher uninsured rates also tend to have higher child poverty rates.
+
+-   Counties with higher uninsured rates tend to have lower percentages of adults with some college education.
+
+-   Child poverty and some college are fairly strongly negatively correlated.
+
+```{r}
+# Model 1: Uninsured by itself
+model_uninsured_1 <- lm(
+  mhlth_age_adjusted ~ uninsured,
+  data = uninsured_data)
+
+# Model 2: Add child poverty
+model_uninsured_2 <- lm(
+  mhlth_age_adjusted ~ uninsured + child_poverty,
+  data = uninsured_data)
+
+# Model 3: Add some college
+model_uninsured_3 <- lm(
+  mhlth_age_adjusted ~ uninsured + some_college,
+  data = uninsured_data)
+
+# Model 4: Add both socioeconomic variables
+model_uninsured_4 <- lm(
+  mhlth_age_adjusted ~ uninsured + child_poverty + some_college,
+  data = uninsured_data)
+
+# Model 5: Full model with all five predictors
+model_uninsured_5 <- full_model
+
+# Extract the uninsured coefficient from each model
+uninsured_coefficient_changes <- data.frame(
+  Model = c(
+    "Uninsured only",
+    "Uninsured + Child Poverty",
+    "Uninsured + Some College",
+    "Uninsured + Both",
+    "Full Model"),
+  Estimate = c(
+    coef(model_uninsured_1)["uninsured"],
+    coef(model_uninsured_2)["uninsured"],
+    coef(model_uninsured_3)["uninsured"],
+    coef(model_uninsured_4)["uninsured"],
+    coef(model_uninsured_5)["uninsured"]))
+
+uninsured_coefficient_changes
+```
+
+-   adding child poverty alone is enough to reverse the uninsured coefficient
+
+```{r}
+models <- list(
+  "Uninsured only" = model_uninsured_1,
+  "+ Child poverty" = model_uninsured_2,
+  "+ Some college" = model_uninsured_3,
+  "+ Both socioeconomic variables" = model_uninsured_4,
+  "Full model" = model_uninsured_5)
+
+uninsured_model_comparison <- do.call(
+  rbind,
+  lapply(names(models), function(model_name) {
+    model <- models[[model_name]]
+    results <- summary(model)$coefficients
+
+    data.frame(
+      Model = model_name,
+      Estimate = results["uninsured", "Estimate"],
+      SE = results["uninsured", "Std. Error"],
+      P_value = results["uninsured", "Pr(>|t|)"])}))
+
+uninsured_model_comparison
+```
+
+The investigation shows that the positive bivariate association between uninsured rates and mental distress reverses to a negative association after controlling for child poverty and education, indicating that socioeconomic differences across counties help explain the original relationship. Adding healthcare access variables barely changes the coefficient, suggesting the reversal is driven primarily by socioeconomic adjustment rather than healthcare access; the negative adjusted association should not be interpreted as evidence that being uninsured improves mental health.
+
+## Investigate Missing Data
+
+```{r}
+# Model 1: Socioeconomic predictors using all available counties
+reduced_model_all <- lm(
+  mhlth_age_adjusted ~ uninsured + child_poverty + some_college,
+  data = project_data)
+
+# Model 2: full model's counties
+reduced_model_complete <- lm(
+  mhlth_age_adjusted ~ uninsured + child_poverty + some_college,
+  data = uninsured_data)
+
+# Model 3: complete cases
+full_model_complete <- full_model
+
+missing_sensitivity_models <- list(
+  "Reduced model: All available counties" = reduced_model_all,
+  "Reduced model: Complete cases" = reduced_model_complete,
+  "Full model: Complete cases" = full_model_complete)
+
+missing_sensitivity_results <- do.call(
+  rbind,
+  lapply(names(missing_sensitivity_models), function(model_name) {
+    model <- missing_sensitivity_models[[model_name]]
+    robust_results <- coeftest(model,vcov. = vcovHC(model, type = "HC3"))
+    data.frame(
+      Model = model_name,
+      N = nobs(model),
+      Uninsured_Estimate = robust_results["uninsured", "Estimate"],
+      HC3_SE = robust_results["uninsured", "Std. Error"],
+      P_value = robust_results["uninsured", "Pr(>|t|)"])}))
+
+missing_sensitivity_results
+```
+
+-   When we restrict the reduced model from 2,955 to 2,677 counties, the uninsured coefficient changes only slightly.
+
+-   Adding the two healthcare access variables changes it even less.
+
+-   All three estimates remain negative and statistically significant
+
+The missing data does not appear to meaningfully affect the estimated uninsured association. The coefficient remains consistently negative across the different samples.
+
+## US County Boundaries
+
+```{r}
+options(tigris_use_cache = TRUE)
+
+county_boundaries <- tigris::counties(
+  cb = TRUE,
+  year = 2023,
+  class = "sf")
+
+county_boundaries <- county_boundaries[
+  !county_boundaries$STATEFP %in% c("60", "66", "69", "72", "78"),]
+
+county_boundaries$FIPS <- county_boundaries$GEOID
+
+dim(county_boundaries)
+head(county_boundaries[, c("GEOID", "NAME", "STATEFP", "FIPS")])
+
+```
+
+```{r}
+model_rows <- rownames(model.frame(full_model))
+
+model_data <- project_data[
+  match(model_rows, rownames(project_data)),]
+
+nrow(model_data)
+nobs(full_model)
+
+county_model_sf <- county_boundaries[
+  county_boundaries$FIPS %in% model_data$FIPS,]
+
+nrow(county_model_sf)
+
+missing_boundaries <- setdiff(
+  model_data$FIPS,
+  county_model_sf$FIPS)
+
+missing_boundaries
+```
+
+```{r}
+county_model_sf <- county_model_sf[
+  match(model_data$FIPS, county_model_sf$FIPS),]
+
+stopifnot(
+  identical(
+    as.character(county_model_sf$FIPS),
+    as.character(model_data$FIPS)))
+
+county_neighbors <- poly2nb(
+  county_model_sf,
+  queen = TRUE)
+
+summary(county_neighbors)
+
+neighbor_counts <- card(county_neighbors)
+
+table(neighbor_counts)
+
+isolated_counties <- model_data$FIPS[
+  which(neighbor_counts == 0)]
+
+isolated_counties
+```
+
+```{r}
+## Moran's I
+
+model_residuals <- residuals(full_model)
+
+# Remove the nine counties with no neighbors
+county_neighbors_nonisolated <- subset.nb(
+  county_neighbors,
+  subset = neighbor_counts > 0)
+
+residuals_nonisolated <- model_residuals[
+  neighbor_counts > 0]
+
+spatial_weights <- nb2listw(
+  county_neighbors_nonisolated,
+  style = "W")
+
+# Confirm the number of counties being analyzed
+length(residuals_nonisolated)
+length(county_neighbors_nonisolated)
+
+# Run Moran's I test
+moran_result <- moran.test(
+  residuals_nonisolated,
+  spatial_weights,
+  alternative = "greater")
+
+moran_result
+```
+
+-   strong evidence of positive spacial correlation
+
+-   Morans I Statistic: 0.599
+
+## Residual Map of the US
+
+```{r}
+# Exclude Alaska and Hawaii
+county_model_sf$residuals <- residuals(full_model)
+county_model_main <- county_model_sf[
+  !county_model_sf$STATEFP %in% c("02", "15"),]
+
+ggplot(county_model_main) +
+  geom_sf(aes(fill = residuals), color = NA) +
+  scale_fill_gradient2(
+    low = "blue",
+    mid = "white",
+    high = "red",
+    midpoint = 0,
+    limits = range(county_model_sf$residuals, na.rm = TRUE),
+    name = "Residual") +
+  labs(
+    title = "Geographic Distribution of Model Residuals",
+    subtitle = "Contiguous United States") +
+  theme_minimal()
+```
+
+-   West Virginia and eastern Kentucky stand out as a regional cluster of positive residuals. In these counties, actual mental distress is higher than the model predicts based on healthcare access, uninsured rates, child poverty, and education.
+
+-   Arizona, New Mexico, and parts of west Texas have clusters of negative residuals. Here, the model tends to predict more mental distress than is observed.
+
+-   Positive residuals appear in parts of Maine, the Pacific Northwest, northern Rockies, and Midwest.
+
+```{r}
+## Residual Map: Hawaii
+
+county_model_ha <- county_model_sf[
+  county_model_sf$STATEFP %in% c("15"),]
+
+ggplot(county_model_ha) +
+  geom_sf(aes(fill = residuals), color = NA) +
+  scale_fill_gradient2(
+    low = "blue",
+    mid = "white",
+    high = "red",
+    midpoint = 0,
+    limits = range(county_model_sf$residuals, na.rm = TRUE),
+    name = "Residual") +
+  labs(
+    title = "Geographic Distribution of Model Residuals",
+    subtitle = "Hawaii") +
+  theme_minimal()
+```
+
+```{r}
+## Residual Map: Alaska
+
+county_model_ak <- county_model_sf[
+  county_model_sf$STATEFP %in% c("02"),]
+
+ggplot(county_model_ak) +
+  geom_sf(aes(fill = residuals), color = NA) +
+  scale_fill_gradient2(
+    low = "blue",
+    mid = "white",
+    high = "red",
+    midpoint = 0,
+    limits = range(county_model_sf$residuals, na.rm = TRUE),
+    name = "Residual") +
+  labs(
+    title = "Geographic Distribution of Model Residuals",
+    subtitle = "Alaska") +
+  theme_minimal()
+```
+
+Alaska and Hawaii are both meaningful of course but I am not a fan of the graphs so I might focus on the mainland 48 states for now.
+
+## State Level Fixed Effects
+
+```{r}
+model_data$state <- factor(
+  substr(model_data$FIPS, 1, 2))
+
+table(model_data$state)
+```
+
+```{r}
+## Multiple Regression with State Fixed Effects
+
+state_model <- lm(
+  mhlth_age_adjusted ~
+    mental_health_provider_rate +
+    primary_care_physician_rate +
+    uninsured +
+    child_poverty +
+    some_college +
+    state,
+  data = model_data)
+
+summary(state_model)
+nobs(state_model)
+```
+
+The R² increases from 56.3% to 82.5%.
+
+```{r}
+## Moran's I with State Fixed Effects
+
+state_residuals <- residuals(state_model)
+
+county_model_sf$residuals_state <- state_residuals
+
+state_residuals_nonisolated <- state_residuals[
+  neighbor_counts > 0]
+
+moran_state_result <- moran.test(
+  state_residuals_nonisolated,
+  spatial_weights,
+  alternative = "greater")
+
+moran_state_result
+```
+
+```{r}
+## Compare Spatial Autocorrelation Before and After State Effects
+
+data.frame(
+  Model = c(
+    "Original five-predictor model",
+    "Model with state fixed effects"),
+  Moran_I = c(
+    moran_result$estimate["Moran I statistic"],
+    moran_state_result$estimate["Moran I statistic"]),
+  P_value = c(
+    moran_result$p.value,
+    moran_state_result$p.value))
+```
+
+Adding state fixed effects reduced the residual spatial autocorrelation substantially.
+
+-   Moran's I fell from 0.599 to 0.309, suggesting that some of the original spatial clustering was associated with differences between states.
+
+-   The remaining positive autocorrelation suggests that counties within the same state, and neighboring counties across state borders, still share patterns the model does not capture.
+
+```{r}
+county_model_sf$residuals_state <- state_residuals
+
+county_model_main_state <- county_model_sf[
+  !county_model_sf$STATEFP %in% c("02", "15"),]
+
+ggplot(county_model_main_state) +
+  geom_sf(aes(fill = residuals_state), color = NA) +
+  scale_fill_gradient2(
+    low = "blue",
+    mid = "white",
+    high = "red",
+    midpoint = 0,
+    limits = range(county_model_sf$residuals, na.rm = TRUE),
+    name = "Residual") +
+  labs(
+    title = "Residuals After Adding State Fixed Effects",
+    subtitle = "Contiguous United States") +
+  theme_minimal()
+```
+
+State-level differences explain a substantial portion of the original geographic clustering.
