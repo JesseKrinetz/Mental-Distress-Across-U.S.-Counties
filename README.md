@@ -77,7 +77,7 @@ Datasets were merged using county FIPS codes to create a unified analytic datase
 ## Files
 
 - `mental_distress_analysis.R` — R code used for data cleaning, statistical analysis, modeling, and visualization.
-- `Mental Distress Across U.S. Counties.pdf` — Final capstone presentation summarizing methodology, results, and implications.
+- `[Mental Distress Across U.S. Counties.pdf](https://github.com/JesseKrinetz/Mental-Distress-Across-U.S.-Counties/blob/5fb4bd61b71011e68e70ed3adcec9f1da6036a7c/Mental%20Distress%20Across%20U.S.%20Counties.pdf)` — Final capstone presentation summarizing methodology, results, and implications.
 
 ## Conclusion
 
