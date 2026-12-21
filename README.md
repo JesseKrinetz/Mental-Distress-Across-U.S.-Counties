@@ -1,5 +1,7 @@
 # Mental-Distress-Across-US-Counties
 
+**County-Level Mental Distress Analysis: Examining the Association Between Healthcare Access, Socioeconomic Conditions, and Mental Health Across the United States**
+
 ## Overview
 
 This project examines how healthcare access and socioeconomic conditions are associated with the prevalence of frequent mental distress across U.S. counties. Using data from CDC PLACES, County Health Rankings, and the USDA Rural-Urban Continuum Codes, a custom analytic dataset was constructed containing 2,957 county observations.
@@ -76,8 +78,8 @@ Datasets were merged using county FIPS codes to create a unified analytic datase
 
 ## Files
 
-- `Mental Distress Project.qmd` — R code used for data cleaning, statistical analysis, modeling, and visualization.
-- `Mental Distress Across U.S. Counties.pdf` — Final capstone presentation summarizing methodology, results, and implications.
+- [**Mental Distress Project.qmd**](https://github.com/JesseKrinetz/Mental-Distress-Across-U.S.-Counties/blob/main/Mental%20Distress%20Project.qmd) — R code used for data cleaning, statistical analysis, modeling, and visualization.
+- [**Mental Distress Across U.S. Counties.pdf**](https://github.com/JesseKrinetz/Mental-Distress-Across-U.S.-Counties/blob/main/Mental%20Distress%20Across%20U.S.%20Counties.pdf) — Final capstone presentation summarizing methodology, results, and implications.
 
 ## Conclusion
 
